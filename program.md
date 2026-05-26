@@ -28,6 +28,7 @@ Welcome, AI Research Agent. You are tasked with optimizing a machine learning mo
 - To maintain a fast iteration cycle, training is limited to **10% of maximum time (max 20 minutes)**. `train.py` must contain a time-based early stopping check to stop training at the 20-minute mark and save the best weights/metrics.
 - The training script must implement **robust checkpointing** (`checkpoint.pth`) so that partial runs are saved and can be evaluated.
 - Measure your progress using the official competition metric: **macro-averaged ROC-AUC** (skipping classes with no true positive labels).
+- **Asynchronous Waiting**: When you launch `python run_experiment.py`, do NOT run it synchronously or block your execution loop. Launch it as a background task. Since it will take around 20 minutes to complete on Kaggle, use your `schedule` tool to set a timer (e.g. 3-5 minutes) and stop calling tools to go idle. The system will automatically wake you up when the runner completes or sends output logs.
 - Append every experiment's details and results to the **Experiment Log** below.
 - **Git Protocol**:
   - If the experiment successfully finishes and validation ROC-AUC **improves** over the current baseline: commit the changes (`git add train.py && git commit -m "Exp X: description"`).
