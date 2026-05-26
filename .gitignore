@@ -1,0 +1,23 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# PyTorch checkpoints
+*.pth
+*.pt
+
+# Local data and cache
+data/
+scratch/
+output/
+.cache/
+
+# Local metrics and state
+metrics.json
+best_score.txt
+kernel-metadata.json
+
+# Environment files
+.venv/
+.env

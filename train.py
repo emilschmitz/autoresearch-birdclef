@@ -1,0 +1,421 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = [
+#     "pandas",
+#     "scikit-learn",
+#     "torch",
+#     "torchaudio",
+#     "timm",
+#     "soundfile",
+#     "librosa",
+# ]
+# ///
+
+import os
+import sys
+import time
+import argparse
+import json
+import numpy as np
+import pandas as pd
+from pathlib import Path
+
+import torch
+import torch.nn as nn
+import torch.optim as optim
+from torch.utils.data import Dataset, DataLoader
+import torchaudio
+import torchaudio.transforms as T
+import librosa
+from sklearn.metrics import roc_auc_score
+from sklearn.model_selection import train_test_split
+
+# -------------------------------------------------------------
+# Configuration and Constants
+# -------------------------------------------------------------
+SR = 32000
+DURATION = 5  # seconds
+N_FFT = 2048
+HOP_LENGTH = 512
+N_MELS = 128
+F_MIN = 50
+F_MAX = 15000
+
+# BirdCLEF 2026 has 234 target classes
+NUM_CLASSES = 234
+
+# -------------------------------------------------------------
+# Dataset and Augmentation
+# -------------------------------------------------------------
+class BirdDataset(Dataset):
+    """
+    Loads audio, resamples, crops to 5s windows, and computes Mel-spectrograms.
+    """
+    def __init__(self, df, data_dir, is_train=True, classes=None):
+        self.df = df
+        self.data_dir = Path(data_dir)
+        self.is_train = is_train
+        self.classes = classes
+        
+        # Build map from species label to integer
+        if self.classes is None:
+            self.classes = sorted(df['primary_label'].unique())
+        self.class_to_idx = {c: i for i, c in enumerate(self.classes)}
+        
+        # Prepare transforms
+        self.mel_spectrogram = T.MelSpectrogram(
+            sample_rate=SR,
+            n_fft=N_FFT,
+            hop_length=HOP_LENGTH,
+            n_mels=N_MELS,
+            f_min=F_MIN,
+            f_max=F_MAX
+        )
+        self.amplitude_to_db = T.AmplitudeToDB()
+
+    def __len__(self):
+        return len(self.df)
+
+    def _load_audio(self, filepath):
+        if not os.path.exists(filepath):
+            # Return silent dummy waveform (5 seconds of silence) if file is missing locally
+            return torch.zeros(SR * DURATION)
+            
+        try:
+            # Try loading using torchaudio
+            waveform, sr = torchaudio.load(filepath)
+            if sr != SR:
+                waveform = torchaudio.functional.resample(waveform, sr, SR)
+        except Exception:
+            try:
+                # Fallback to librosa
+                waveform, sr = librosa.load(filepath, sr=SR)
+                waveform = torch.tensor(waveform).unsqueeze(0)
+            except Exception:
+                return torch.zeros(SR * DURATION)
+            
+        # Convert to mono if multi-channel
+        if waveform.shape[0] > 1:
+            waveform = torch.mean(waveform, dim=0, keepdim=True)
+            
+        return waveform.squeeze(0)
+
+    def __getitem__(self, idx):
+        row = self.df.iloc[idx]
+        audio_path = self.data_dir / "train_audio" / row['filename']
+        
+        # Load audio (raw waveform)
+        waveform = self._load_audio(audio_path)
+        
+        # Crop or pad to 5 seconds
+        target_len = SR * DURATION
+        if len(waveform) > target_len:
+            if self.is_train:
+                # Random crop during training
+                start = np.random.randint(0, len(waveform) - target_len)
+                waveform = waveform[start:start + target_len]
+            else:
+                # Center crop during validation
+                start = (len(waveform) - target_len) // 2
+                waveform = waveform[start:start + target_len]
+        else:
+            # Zero pad
+            pad_len = target_len - len(waveform)
+            waveform = torch.nn.functional.pad(waveform, (0, pad_len))
+
+        # Compute Mel-spectrogram
+        # Add channel dimension: (1, time_steps) -> (1, n_mels, time_frames)
+        mel_spec = self.mel_spectrogram(waveform.unsqueeze(0))
+        mel_spec_db = self.amplitude_to_db(mel_spec)
+        
+        # Normalize
+        mean = mel_spec_db.mean()
+        std = mel_spec_db.std() + 1e-6
+        mel_spec_db = (mel_spec_db - mean) / std
+
+        # Target labels: multi-label target vector (one-hot or multi-hot)
+        target = torch.zeros(NUM_CLASSES)
+        
+        # Primary label
+        primary_label = row['primary_label']
+        if primary_label in self.class_to_idx:
+            target[self.class_to_idx[primary_label]] = 1.0
+            
+        # Secondary labels (if any, represented as space-separated string in CSV)
+        if pd.notna(row.get('secondary_labels')):
+            # Evaluate the list string e.g. "['bird1', 'bird2']" or separate by space
+            try:
+                import ast
+                secondary = ast.literal_eval(row['secondary_labels'])
+                for sec in secondary:
+                    if sec in self.class_to_idx:
+                        target[self.class_to_idx[sec]] = 0.5 # Secondary labels get lower weight or 1.0
+            except:
+                pass
+
+        # Apply simple data augmentation if training (e.g. MixUp could be added here!)
+        # Agent can customize this part!
+        
+        return mel_spec_db, target
+
+# -------------------------------------------------------------
+# Model Definition
+# -------------------------------------------------------------
+class BirdClassifier(nn.Module):
+    """
+    Standard model based on a timm backbone.
+    The agent is expected to optimize this architecture.
+    """
+    def __init__(self, backbone_name='efficientnet_b0', pretrained=True):
+        super().__init__()
+        import timm
+        self.backbone = timm.create_model(
+            backbone_name,
+            pretrained=pretrained,
+            in_chans=1, # Mel-spectrogram is single channel
+            num_classes=NUM_CLASSES
+        )
+
+    def forward(self, x):
+        return self.backbone(x)
+
+# -------------------------------------------------------------
+# Evaluation Helper
+# -------------------------------------------------------------
+def calculate_competition_metric(y_true, y_pred):
+    """
+    Calculates macro-averaged ROC-AUC skipping classes with no true positive labels.
+    """
+    roc_aucs = []
+    for c in range(NUM_CLASSES):
+        true_c = y_true[:, c]
+        pred_c = y_pred[:, c]
+        
+        # Only evaluate if the class contains at least one positive and one negative sample
+        if sum(true_c == 1) > 0 and sum(true_c == 0) > 0:
+            auc = roc_auc_score(true_c, pred_c)
+            roc_aucs.append(auc)
+            
+    if not roc_aucs:
+        return 0.0
+    return np.mean(roc_aucs)
+
+# -------------------------------------------------------------
+# CPU Benchmarking Mode
+# -------------------------------------------------------------
+def run_cpu_benchmark(backbone_name):
+    print(f"--- Running CPU Inference Benchmark for '{backbone_name}' ---")
+    device = torch.device("cpu")
+    model = BirdClassifier(backbone_name=backbone_name, pretrained=False)
+    model.to(device)
+    model.eval()
+    
+    # 7,200 windows of 5 seconds is equivalent to ~600 one-minute test clips
+    total_test_windows = 7200
+    batch_size = 1
+    
+    # Dummy input representing one 5-second Mel-spectrogram: (1, 1, N_MELS, ~313 time frames)
+    dummy_input = torch.randn(batch_size, 1, N_MELS, 313).to(device)
+    
+    # Warmup
+    for _ in range(5):
+        with torch.no_grad():
+            _ = model(dummy_input)
+            
+    # Measure time
+    n_iters = 50
+    start_time = time.time()
+    for _ in range(n_iters):
+        with torch.no_grad():
+            _ = model(dummy_input)
+    elapsed = time.time() - start_time
+    
+    # Average time per window in ms
+    time_per_window_ms = (elapsed / n_iters) * 1000
+    
+    # Extrapolate to 7,200 windows (in minutes)
+    extrapolated_mins = (time_per_window_ms * total_test_windows) / (1000 * 60)
+    
+    status = "Passed" if extrapolated_mins < 85.0 else "Failed"
+    
+    print(f"Benchmark results:")
+    print(f"  CPU Time per 5s window: {time_per_window_ms:.2f} ms")
+    print(f"  Extrapolated Inference Time: {extrapolated_mins:.2f} minutes")
+    print(f"  Max Allowed Target: 85.00 minutes")
+    print(f"  Status: {status}")
+    
+    # Print the specific string the runner can grep
+    print(f"BENCHMARK_RESULT: Model={backbone_name}, TimePerWindow={time_per_window_ms:.2f}, ExtrapolatedTime={extrapolated_mins:.2f}, Status={status}")
+    
+    # Return status code
+    sys.exit(0 if status == "Passed" else 1)
+
+# -------------------------------------------------------------
+# Main Training Logic
+# -------------------------------------------------------------
+def train_model(args):
+    # Set seed for reproducibility
+    torch.manual_seed(42)
+    np.random.seed(42)
+    
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"Using device: {device}")
+    
+    # Detect data directory (Kaggle vs local)
+    kaggle_dir = Path("/kaggle/input/birdclef-2026")
+    if kaggle_dir.exists():
+        data_dir = kaggle_dir
+        print("Detected Kaggle environment. Loading data from:", data_dir)
+    else:
+        data_dir = Path("data")
+        print("Detected local environment. Loading data from:", data_dir)
+        
+    train_csv_path = data_dir / "train.csv"
+    if not train_csv_path.exists():
+        print(f"Error: train.csv not found at {train_csv_path}")
+        sys.exit(1)
+        
+    df = pd.read_csv(train_csv_path)
+    
+    # Extract unique classes
+    all_classes = sorted(df['primary_label'].unique())
+    
+    # Perform deterministic train/val split (identical to prepare_data.py)
+    class_counts = df['primary_label'].value_counts()
+    single_sample_classes = class_counts[class_counts == 1].index
+    
+    single_samples = df[df['primary_label'].isin(single_sample_classes)]
+    multi_samples = df[~df['primary_label'].isin(single_sample_classes)]
+    
+    train_multi, val_multi = train_test_split(
+        multi_samples,
+        test_size=0.2,
+        stratify=multi_samples['primary_label'],
+        random_state=42
+    )
+    
+    train_df = pd.concat([train_multi, single_samples]).sample(frac=1, random_state=42).reset_index(drop=True)
+    val_df = val_multi.sample(frac=1, random_state=42).reset_index(drop=True)
+    
+    print(f"Dataset split loaded deterministically:")
+    print(f"  Train samples: {len(train_df)}")
+    print(f"  Val samples: {len(val_df)}")
+    
+    # Datasets & Dataloaders
+    train_dataset = BirdDataset(train_df, data_dir=data_dir, is_train=True, classes=all_classes)
+    val_dataset = BirdDataset(val_df, data_dir=data_dir, is_train=False, classes=all_classes)
+    
+    # Using small dataloader for local quick validation, but Kaggle will run full
+    train_loader = DataLoader(train_dataset, batch_size=args.batch_size, shuffle=True, num_workers=2, pin_memory=True)
+    val_loader = DataLoader(val_dataset, batch_size=args.batch_size, shuffle=False, num_workers=2, pin_memory=True)
+    
+    # Instantiate Model
+    model = BirdClassifier(backbone_name=args.backbone, pretrained=True)
+    model.to(device)
+    
+    criterion = nn.BCEWithLogitsLoss()
+    optimizer = optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-2)
+    
+    best_val_auc = 0.0
+    start_time = time.time()
+    
+    print("Starting training loop...")
+    for epoch in range(args.epochs):
+        model.train()
+        train_loss = 0.0
+        
+        for batch_idx, (inputs, targets) in enumerate(train_loader):
+            # Check elapsed time for 20-min early termination
+            elapsed_time = time.time() - start_time
+            if elapsed_time > args.time_limit:
+                print(f"\n[ALERT] Reached maximum training time limit of {args.time_limit} seconds (20 mins). Terminating training early.")
+                break
+                
+            inputs, targets = inputs.to(device), targets.to(device)
+            
+            optimizer.zero_grad()
+            outputs = model(inputs)
+            loss = criterion(outputs, targets)
+            loss.backward()
+            optimizer.step()
+            
+            train_loss += loss.item()
+            
+        # Check elapsed time again
+        elapsed_time = time.time() - start_time
+        if elapsed_time > args.time_limit:
+            # We break out of epoch loop
+            break
+            
+        # Validation epoch
+        model.eval()
+        val_loss = 0.0
+        all_preds = []
+        all_trues = []
+        
+        with torch.no_grad():
+            for inputs, targets in val_loader:
+                inputs, targets = inputs.to(device), targets.to(device)
+                outputs = model(inputs)
+                loss = criterion(outputs, targets)
+                val_loss += loss.item()
+                
+                # Apply sigmoid to get probabilities
+                preds = torch.sigmoid(outputs).cpu().numpy()
+                all_preds.append(preds)
+                all_trues.append(targets.cpu().numpy())
+                
+        all_preds = np.concatenate(all_preds, axis=0)
+        all_trues = np.concatenate(all_trues, axis=0)
+        
+        val_auc = calculate_competition_metric(all_trues, all_preds)
+        avg_train_loss = train_loss / len(train_loader)
+        avg_val_loss = val_loss / len(val_loader)
+        
+        print(f"Epoch {epoch+1}/{args.epochs} | Train Loss: {avg_train_loss:.4f} | Val Loss: {avg_val_loss:.4f} | Val ROC-AUC: {val_auc:.4f} | Elapsed: {elapsed_time:.1f}s")
+        
+        # Save best checkpoint (Robust Persistence)
+        if val_auc > best_val_auc:
+            best_val_auc = val_auc
+            torch.save({
+                'epoch': epoch,
+                'model_state_dict': model.state_dict(),
+                'optimizer_state_dict': optimizer.state_dict(),
+                'val_auc': val_auc,
+                'elapsed_time': elapsed_time,
+            }, "checkpoint.pth")
+            print(f"  --> Saved new best checkpoint.pth (AUC: {val_auc:.4f})")
+            
+    # Final cleanup/save
+    total_elapsed = time.time() - start_time
+    print(f"\nTraining finished in {total_elapsed:.1f}s. Best Val ROC-AUC: {best_val_auc:.4f}")
+    
+    # Save final metrics JSON file for the experiment runner to parse
+    metrics = {
+        "best_val_auc": float(best_val_auc),
+        "total_epochs_completed": epoch + 1,
+        "elapsed_seconds": float(total_elapsed),
+        "model_name": args.backbone
+    }
+    with open("metrics.json", "w") as f:
+        json.dump(metrics, f, indent=4)
+    print("Metrics written to metrics.json")
+
+# -------------------------------------------------------------
+# Entry Point
+# -------------------------------------------------------------
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="BirdCLEF 2026 Model Training & Benchmarking")
+    parser.add_argument("--backbone", type=str, default="efficientnet_b0", help="Timm model backbone")
+    parser.add_argument("--benchmark", action="store_true", help="Run CPU inference benchmark instead of training")
+    parser.add_argument("--epochs", type=int, default=5, help="Number of training epochs")
+    parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate")
+    parser.add_argument("--batch-size", type=int, default=16, help="Batch size")
+    parser.add_argument("--time-limit", type=int, default=1200, help="Max time limit in seconds (default 20 mins)")
+    
+    args = parser.parse_args()
+    
+    if args.benchmark:
+        run_cpu_benchmark(args.backbone)
+    else:
+        train_model(args)
