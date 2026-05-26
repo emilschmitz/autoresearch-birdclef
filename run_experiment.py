@@ -33,6 +33,19 @@ def get_current_backbone():
         return match.group(1)
     return "unknown"
 
+def set_train_py_backbone(backbone):
+    """
+    Modifies train.py to update the default value for the --backbone argument.
+    """
+    train_content = Path("train.py").read_text()
+    new_content = re.sub(
+        r'(--backbone.*?default=)["\'](.*?)["\']',
+        rf'\1"{backbone}"',
+        train_content
+    )
+    Path("train.py").write_text(new_content)
+    print(f"Updated train.py default backbone to '{backbone}'")
+
 def check_benchmark_status(backbone):
     """
     Checks benchmarks.md to see if the backbone is already benchmarked and passed.
@@ -88,8 +101,8 @@ def prepare_kernel_metadata():
     Generates kernel-metadata.json with the correct structure.
     """
     metadata = {
-        "id": "esedx12/birdclef-2026-autoresearch",
-        "title": "BirdCLEF 2026 AutoResearch",
+        "id": "esedx12/birdclef-2026-autoresearch-v2",
+        "title": "BirdCLEF 2026 AutoResearch V2",
         "code_file": "train.py",
         "language": "python",
         "kernel_type": "script",
@@ -125,8 +138,12 @@ def main():
     parser = argparse.ArgumentParser(description="AutoResearch Kaggle Runner")
     parser.add_argument("--name", type=str, required=True, help="Short name/tag for the experiment")
     parser.add_argument("--desc", type=str, default="Modified train.py", help="Description of the change")
+    parser.add_argument("--backbone", type=str, default=None, help="Backbone to use (overrides train.py)")
     args = parser.parse_args()
     
+    if args.backbone:
+        set_train_py_backbone(args.backbone)
+        
     # 1. Detect current backbone and run benchmark check
     backbone = get_current_backbone()
     print(f"Current backbone: {backbone}")
@@ -146,10 +163,10 @@ def main():
     # 2. Push to Kaggle Kernels
     prepare_kernel_metadata()
     print("Pushing kernel to Kaggle...")
-    run_cmd("kaggle kernels push")
+    run_cmd("kaggle kernels push --accelerator NvidiaTeslaT4")
     
     # Wait for kernel to start and poll status
-    kernel_id = "esedx12/birdclef-2026-autoresearch"
+    kernel_id = "esedx12/birdclef-2026-autoresearch-v2"
     print(f"Polling kernel status for {kernel_id}...")
     
     # Poll loop
@@ -163,11 +180,13 @@ def main():
         stdout, _ = run_cmd(f"kaggle kernels status {kernel_id}", check=False)
         
         # Parse status: e.g. "esedx12/birdclef-2026-autoresearch has status 'running'"
-        match = re.search(r"has status ['\"](\w+)['\"]", stdout)
+        match = re.search(r"has status ['\"]([\w.]+)['\"]", stdout)
         if match:
             status = match.group(1)
             print(f"[{time.strftime('%H:%M:%S')}] Kernel status: {status}")
-            if status in ["complete", "error", "cancel"]:
+            status_norm = status.lower().replace("kernelworkerstatus.", "")
+            if status_norm in ["complete", "error", "cancel", "cancelled"]:
+                status = "complete" if status_norm == "complete" else status_norm
                 break
         else:
             print(f"Could not parse status output: {stdout.strip()}")

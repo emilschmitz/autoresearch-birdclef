@@ -57,3 +57,8 @@ Welcome, AI Research Agent. You are tasked with optimizing a machine learning mo
 
 | Exp ID | Date | Description | Base ROC-AUC | New ROC-AUC | Decision (Keep/Discard) | Commit Hash / Notes |
 |---|---|---|---|---|---|---|
+| baseline | 2026-05-26 | Baseline EfficientNet-B0 | 0.0000 | 0.8810 | Keep | Commit 71913fe |
+| specaugment_mixup | 2026-05-26 | Add SpecAugment and Mixup | 0.8810 | 0.8634 | Discard | Reverted |
+| cosine_lr | 2026-05-26 | Add CosineAnnealingLR scheduler | 0.8810 | 0.8845 | Keep | Commit e08fdfc |
+| backbone_resnet34 | 2026-05-26 | Switch backbone to ResNet-34 | 0.8845 | 0.8911 | Keep | Commit fd29fea |
+| pcen_n_mels256 | 2026-05-26 | Increase N_MELS to 256 for better frequency resolution | 0.8911 | 0.8854 | Discard | Reverted |

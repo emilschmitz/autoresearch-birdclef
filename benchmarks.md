@@ -6,3 +6,5 @@ Before training any new model, the AI agent must run the model in benchmark mode
 
 | Model Architecture | Parameters | CPU Time per 5s window (ms) | Extrapolated Inference Time (mins) | Max Target (mins) | Status | Benchmark Date | Notes |
 |---|---|---|---|---|---|---|---|
+| efficientnet_b0 | - | 78.75 ms | 9.45 mins | 85.0 mins | Passed | 2026-05-26 14:39:22 | Auto-benchmarked |
+| resnet34 | - | 52.73 ms | 6.33 mins | 85.0 mins | Passed | 2026-05-26 16:10:55 | Auto-benchmarked |
