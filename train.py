@@ -188,7 +188,7 @@ def calculate_competition_metric(y_true, y_pred):
     """
     roc_aucs = []
     for c in range(NUM_CLASSES):
-        true_c = y_true[:, c]
+        true_c = (y_true[:, c] > 0.0).astype(float)
         pred_c = y_pred[:, c]
         
         # Only evaluate if the class contains at least one positive and one negative sample
@@ -263,8 +263,12 @@ def train_model(args):
     
     # Detect data directory (Kaggle vs local)
     kaggle_dir = Path("/kaggle/input/birdclef-2026")
+    kaggle_comp_dir = Path("/kaggle/input/competitions/birdclef-2026")
     if kaggle_dir.exists():
         data_dir = kaggle_dir
+        print("Detected Kaggle environment. Loading data from:", data_dir)
+    elif kaggle_comp_dir.exists():
+        data_dir = kaggle_comp_dir
         print("Detected Kaggle environment. Loading data from:", data_dir)
     else:
         data_dir = Path("data")
