@@ -414,7 +414,7 @@ def train_model(args):
 # -------------------------------------------------------------
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="BirdCLEF 2026 Model Training & Benchmarking")
-    parser.add_argument("--backbone", type=str, default="efficientnet_b0", help="Timm model backbone")
+    parser.add_argument("--backbone", type=str, default="resnet34", help="Timm model backbone")
     parser.add_argument("--benchmark", action="store_true", help="Run CPU inference benchmark instead of training")
     parser.add_argument("--epochs", type=int, default=5, help="Number of training epochs")
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate")
