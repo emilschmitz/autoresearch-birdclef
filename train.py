@@ -319,6 +319,7 @@ def train_model(args):
     
     criterion = nn.BCEWithLogitsLoss()
     optimizer = optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-2)
+    scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=1e-6)
     
     best_val_auc = 0.0
     start_time = time.time()
@@ -377,6 +378,9 @@ def train_model(args):
         avg_val_loss = val_loss / len(val_loader)
         
         print(f"Epoch {epoch+1}/{args.epochs} | Train Loss: {avg_train_loss:.4f} | Val Loss: {avg_val_loss:.4f} | Val ROC-AUC: {val_auc:.4f} | Elapsed: {elapsed_time:.1f}s")
+        
+        # Step the scheduler
+        scheduler.step()
         
         # Save best checkpoint (Robust Persistence)
         if val_auc > best_val_auc:
