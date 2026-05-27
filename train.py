@@ -82,47 +82,92 @@ class BirdDataset(Dataset):
             return torch.zeros(SR * DURATION)
             
         try:
-            # Try loading using torchaudio
-            waveform, sr = torchaudio.load(filepath)
-            if sr != SR:
-                waveform = torchaudio.functional.resample(waveform, sr, SR)
+            # Try optimized loading using soundfile slice
+            import soundfile as sf
+            info = sf.info(filepath)
+            sr = info.samplerate
+            num_frames = info.frames
+            target_frames = int(DURATION * sr)
+            
+            if num_frames > target_frames:
+                if self.is_train:
+                    start_frame = np.random.randint(0, num_frames - target_frames)
+                else:
+                    start_frame = (num_frames - target_frames) // 2
+            else:
+                start_frame = 0
+                target_frames = -1
+                
+            data, loaded_sr = sf.read(filepath, start=start_frame, frames=target_frames, dtype='float32')
+            
+            # Convert to mono if stereo
+            if len(data.shape) > 1 and data.shape[1] > 1:
+                data = np.mean(data, axis=1)
+                
+            # Resample if needed
+            if loaded_sr != SR:
+                data = librosa.resample(data, orig_sr=loaded_sr, target_sr=SR)
+                
+            waveform = torch.tensor(data, dtype=torch.float32)
+            
+            # Pad/crop just in case
+            target_len = SR * DURATION
+            if len(waveform) < target_len:
+                pad_len = target_len - len(waveform)
+                waveform = torch.nn.functional.pad(waveform, (0, pad_len))
+            elif len(waveform) > target_len:
+                waveform = waveform[:target_len]
+                
+            return waveform
         except Exception:
             try:
-                # Fallback to librosa
-                waveform, sr = librosa.load(filepath, sr=SR)
-                waveform = torch.tensor(waveform).unsqueeze(0)
+                # Fallback to full torchaudio load
+                waveform, sr = torchaudio.load(filepath)
+                if sr != SR:
+                    waveform = torchaudio.functional.resample(waveform, sr, SR)
+                if waveform.shape[0] > 1:
+                    waveform = torch.mean(waveform, dim=0, keepdim=True)
+                waveform = waveform.squeeze(0)
+                
+                target_len = SR * DURATION
+                if len(waveform) > target_len:
+                    if self.is_train:
+                        start = np.random.randint(0, len(waveform) - target_len)
+                        waveform = waveform[start:start + target_len]
+                    else:
+                        start = (len(waveform) - target_len) // 2
+                        waveform = waveform[start:start + target_len]
+                else:
+                    pad_len = target_len - len(waveform)
+                    waveform = torch.nn.functional.pad(waveform, (0, pad_len))
+                return waveform
             except Exception:
-                return torch.zeros(SR * DURATION)
-            
-        # Convert to mono if multi-channel
-        if waveform.shape[0] > 1:
-            waveform = torch.mean(waveform, dim=0, keepdim=True)
-            
-        return waveform.squeeze(0)
+                try:
+                    # Fallback to full librosa load
+                    waveform, sr = librosa.load(filepath, sr=SR)
+                    waveform = torch.tensor(waveform)
+                    target_len = SR * DURATION
+                    if len(waveform) > target_len:
+                        if self.is_train:
+                            start = np.random.randint(0, len(waveform) - target_len)
+                            waveform = waveform[start:start + target_len]
+                        else:
+                            start = (len(waveform) - target_len) // 2
+                            waveform = waveform[start:start + target_len]
+                    else:
+                        pad_len = target_len - len(waveform)
+                        waveform = torch.nn.functional.pad(waveform, (0, pad_len))
+                    return waveform
+                except Exception:
+                    return torch.zeros(SR * DURATION)
 
     def __getitem__(self, idx):
         row = self.df.iloc[idx]
         audio_path = self.data_dir / "train_audio" / row['filename']
         
-        # Load audio (raw waveform)
+        # Load audio (raw waveform) pre-cropped/padded to 5 seconds
         waveform = self._load_audio(audio_path)
         
-        # Crop or pad to 5 seconds
-        target_len = SR * DURATION
-        if len(waveform) > target_len:
-            if self.is_train:
-                # Random crop during training
-                start = np.random.randint(0, len(waveform) - target_len)
-                waveform = waveform[start:start + target_len]
-            else:
-                # Center crop during validation
-                start = (len(waveform) - target_len) // 2
-                waveform = waveform[start:start + target_len]
-        else:
-            # Zero pad
-            pad_len = target_len - len(waveform)
-            waveform = torch.nn.functional.pad(waveform, (0, pad_len))
-
         # Compute Mel-spectrogram
         # Add channel dimension: (1, time_steps) -> (1, n_mels, time_frames)
         mel_spec = self.mel_spectrogram(waveform.unsqueeze(0))
@@ -141,22 +186,44 @@ class BirdDataset(Dataset):
         if primary_label in self.class_to_idx:
             target[self.class_to_idx[primary_label]] = 1.0
             
-        # Secondary labels (if any, represented as space-separated string in CSV)
+        # Secondary labels (if any)
         if pd.notna(row.get('secondary_labels')):
-            # Evaluate the list string e.g. "['bird1', 'bird2']" or separate by space
             try:
                 import ast
                 secondary = ast.literal_eval(row['secondary_labels'])
                 for sec in secondary:
                     if sec in self.class_to_idx:
-                        target[self.class_to_idx[sec]] = 0.5 # Secondary labels get lower weight or 1.0
+                        target[self.class_to_idx[sec]] = 0.5
             except:
                 pass
-
-        # Apply simple data augmentation if training (e.g. MixUp could be added here!)
-        # Agent can customize this part!
         
         return mel_spec_db, target
+
+# -------------------------------------------------------------
+# Augmentations
+# -------------------------------------------------------------
+class SpecAugment(nn.Module):
+    def __init__(self, freq_mask_param=15, time_mask_param=35):
+        super().__init__()
+        self.freq_mask = T.FrequencyMasking(freq_mask_param)
+        self.time_mask = T.TimeMasking(time_mask_param)
+        
+    def forward(self, x):
+        x = self.freq_mask(x)
+        x = self.time_mask(x)
+        return x
+
+def mixup_data(x, y, alpha=0.4, device='cuda'):
+    if alpha > 0:
+        lam = np.random.beta(alpha, alpha)
+    else:
+        lam = 1.0
+    batch_size = x.size()[0]
+    index = torch.randperm(batch_size).to(device)
+    
+    mixed_x = lam * x + (1 - lam) * x[index, :]
+    mixed_y = lam * y + (1 - lam) * y[index, :]
+    return mixed_x, mixed_y
 
 # -------------------------------------------------------------
 # Model Definition
@@ -310,8 +377,8 @@ def train_model(args):
     val_dataset = BirdDataset(val_df, data_dir=data_dir, is_train=False, classes=all_classes)
     
     # Using small dataloader for local quick validation, but Kaggle will run full
-    train_loader = DataLoader(train_dataset, batch_size=args.batch_size, shuffle=True, num_workers=2, pin_memory=True)
-    val_loader = DataLoader(val_dataset, batch_size=args.batch_size, shuffle=False, num_workers=2, pin_memory=True)
+    train_loader = DataLoader(train_dataset, batch_size=args.batch_size, shuffle=True, num_workers=4, pin_memory=True)
+    val_loader = DataLoader(val_dataset, batch_size=args.batch_size, shuffle=False, num_workers=4, pin_memory=True)
     
     # Instantiate Model
     model = BirdClassifier(backbone_name=args.backbone, pretrained=True)
@@ -320,6 +387,10 @@ def train_model(args):
     criterion = nn.BCEWithLogitsLoss()
     optimizer = optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-2)
     scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=1e-6)
+    
+    # Instantiate augmentations and scaler
+    specaugment = SpecAugment(freq_mask_param=15, time_mask_param=35).to(device)
+    scaler = torch.cuda.amp.GradScaler(enabled=args.amp and device.type == 'cuda')
     
     best_val_auc = 0.0
     start_time = time.time()
@@ -338,11 +409,24 @@ def train_model(args):
                 
             inputs, targets = inputs.to(device), targets.to(device)
             
+            # Apply SpecAugment on GPU during training
+            if args.specaugment:
+                inputs = specaugment(inputs)
+                
+            # Apply MixUp on GPU during training
+            if args.mixup and np.random.rand() < 0.5:
+                inputs, targets = mixup_data(inputs, targets, alpha=0.4, device=device)
+            
             optimizer.zero_grad()
-            outputs = model(inputs)
-            loss = criterion(outputs, targets)
-            loss.backward()
-            optimizer.step()
+            
+            # Forward pass with AMP autocast
+            with torch.cuda.amp.autocast(enabled=args.amp and device.type == 'cuda'):
+                outputs = model(inputs)
+                loss = criterion(outputs, targets)
+                
+            scaler.scale(loss).backward()
+            scaler.step(optimizer)
+            scaler.update()
             
             train_loss += loss.item()
             
@@ -361,8 +445,12 @@ def train_model(args):
         with torch.no_grad():
             for inputs, targets in val_loader:
                 inputs, targets = inputs.to(device), targets.to(device)
-                outputs = model(inputs)
-                loss = criterion(outputs, targets)
+                
+                # Forward pass with AMP autocast during validation
+                with torch.cuda.amp.autocast(enabled=args.amp and device.type == 'cuda'):
+                    outputs = model(inputs)
+                    loss = criterion(outputs, targets)
+                    
                 val_loss += loss.item()
                 
                 # Apply sigmoid to get probabilities
@@ -549,6 +637,9 @@ if __name__ == "__main__":
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate")
     parser.add_argument("--batch-size", type=int, default=16, help="Batch size")
     parser.add_argument("--time-limit", type=int, default=1200, help="Max time limit in seconds (default 20 mins)")
+    parser.add_argument("--amp", type=int, default=1, help="Use Automatic Mixed Precision (1=True, 0=False)")
+    parser.add_argument("--mixup", type=int, default=0, help="Use MixUp (1=True, 0=False)")
+    parser.add_argument("--specaugment", type=int, default=0, help="Use SpecAugment (1=True, 0=False)")
     
     args = parser.parse_args()
     
