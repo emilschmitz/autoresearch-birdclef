@@ -228,6 +228,26 @@ def mixup_data(x, y, alpha=0.4, device='cuda'):
 # -------------------------------------------------------------
 # Model Definition
 # -------------------------------------------------------------
+class AsymmetricLoss(nn.Module):
+    def __init__(self, gamma_neg=4, gamma_pos=1, clip=0.05):
+        super().__init__()
+        self.gamma_neg = gamma_neg
+        self.gamma_pos = gamma_pos
+        self.clip = clip
+        
+    def forward(self, logits, targets):
+        x = torch.sigmoid(logits)
+        x_pos = x
+        x_neg = 1 - x
+        if self.clip > 0:
+            x_neg = (x_neg + self.clip).clamp(max=1)
+        loss_pos = targets * torch.log(x_pos.clamp(min=1e-8))
+        loss_neg = (1 - targets) * torch.log(x_neg.clamp(min=1e-8))
+        loss_pos = loss_pos * torch.pow(1 - x_pos, self.gamma_pos)
+        loss_neg = loss_neg * torch.pow(x_pos, self.gamma_neg)
+        loss = -loss_pos - loss_neg
+        return loss.mean()
+
 class BirdClassifier(nn.Module):
     """
     Standard model based on a timm backbone.
@@ -384,7 +404,7 @@ def train_model(args):
     model = BirdClassifier(backbone_name=args.backbone, pretrained=True)
     model.to(device)
     
-    criterion = nn.BCEWithLogitsLoss()
+    criterion = AsymmetricLoss()
     optimizer = optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-2)
     scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=1e-6)
     
