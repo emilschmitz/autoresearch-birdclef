@@ -76,6 +76,14 @@ class BirdDataset(Dataset):
     def __len__(self):
         return len(self.df)
 
+    def _cyclic_pad(self, waveform, target_len):
+        if len(waveform) >= target_len:
+            return waveform[:target_len]
+        if len(waveform) == 0:
+            return torch.zeros(target_len)
+        repeats = (target_len // len(waveform)) + 1
+        return waveform.repeat(repeats)[:target_len]
+
     def _load_audio(self, filepath):
         if not os.path.exists(filepath):
             # Return silent dummy waveform (5 seconds of silence) if file is missing locally
@@ -112,13 +120,7 @@ class BirdDataset(Dataset):
             
             # Pad/crop just in case
             target_len = SR * DURATION
-            if len(waveform) < target_len:
-                pad_len = target_len - len(waveform)
-                waveform = torch.nn.functional.pad(waveform, (0, pad_len))
-            elif len(waveform) > target_len:
-                waveform = waveform[:target_len]
-                
-            return waveform
+            return self._cyclic_pad(waveform, target_len)
         except Exception:
             try:
                 # Fallback to full torchaudio load
@@ -137,10 +139,7 @@ class BirdDataset(Dataset):
                     else:
                         start = (len(waveform) - target_len) // 2
                         waveform = waveform[start:start + target_len]
-                else:
-                    pad_len = target_len - len(waveform)
-                    waveform = torch.nn.functional.pad(waveform, (0, pad_len))
-                return waveform
+                return self._cyclic_pad(waveform, target_len)
             except Exception:
                 try:
                     # Fallback to full librosa load
@@ -154,10 +153,7 @@ class BirdDataset(Dataset):
                         else:
                             start = (len(waveform) - target_len) // 2
                             waveform = waveform[start:start + target_len]
-                    else:
-                        pad_len = target_len - len(waveform)
-                        waveform = torch.nn.functional.pad(waveform, (0, pad_len))
-                    return waveform
+                    return self._cyclic_pad(waveform, target_len)
                 except Exception:
                     return torch.zeros(SR * DURATION)
 
