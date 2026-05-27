@@ -30,6 +30,17 @@ import librosa
 from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import train_test_split
 
+def generate_pink_noise(length):
+    white = np.random.randn(length)
+    sys_fft = np.fft.rfft(white)
+    freqs = np.fft.rfftfreq(length)
+    scale = np.zeros_like(freqs)
+    scale[1:] = 1.0 / np.sqrt(freqs[1:])
+    scale[0] = 0.0
+    pink_fft = sys_fft * scale
+    pink = np.fft.irfft(pink_fft, n=length)
+    return pink
+
 # -------------------------------------------------------------
 # Configuration and Constants
 # -------------------------------------------------------------
@@ -51,17 +62,23 @@ class BirdDataset(Dataset):
     """
     Loads audio, resamples, crops to 5s windows, and computes Mel-spectrograms.
     """
-    def __init__(self, df, data_dir, is_train=True, classes=None):
+    def __init__(self, df, data_dir, is_train=True, classes=None, use_pink_noise=False):
         self.df = df
         self.data_dir = Path(data_dir)
         self.is_train = is_train
         self.classes = classes
+        self.use_pink_noise = use_pink_noise
         
         # Build map from species label to integer
         if self.classes is None:
             self.classes = sorted(df['primary_label'].unique())
         self.class_to_idx = {c: i for i, c in enumerate(self.classes)}
         
+        # Pre-generate pink noise buffer if training with pink noise
+        if self.use_pink_noise and self.is_train:
+            noise_array = generate_pink_noise(SR * 600)  # 10 minutes buffer
+            self.noise_buffer = torch.tensor(noise_array, dtype=torch.float32)
+
         # Prepare transforms
         self.mel_spectrogram = T.MelSpectrogram(
             sample_rate=SR,
@@ -164,6 +181,27 @@ class BirdDataset(Dataset):
         # Load audio (raw waveform) pre-cropped/padded to 5 seconds
         waveform = self._load_audio(audio_path)
         
+        # Apply Pink Noise Augmentation
+        if self.is_train and self.use_pink_noise:
+            if np.random.rand() < 0.5:
+                buffer_len = len(self.noise_buffer)
+                crop_len = SR * DURATION
+                if buffer_len > crop_len:
+                    start_idx = np.random.randint(0, buffer_len - crop_len)
+                    noise = self.noise_buffer[start_idx : start_idx + crop_len]
+                else:
+                    noise = self.noise_buffer
+                
+                # Normalize noise std to 1
+                noise = noise / (torch.std(noise) + 1e-6)
+                
+                # Scale relative to signal std
+                signal_std = torch.std(waveform).item()
+                if signal_std > 1e-6:
+                    snr_db = np.random.uniform(15.0, 30.0)
+                    scale = signal_std * (10.0 ** (-snr_db / 20.0))
+                    waveform = waveform + noise * scale
+
         # Compute Mel-spectrogram
         # Add channel dimension: (1, time_steps) -> (1, n_mels, time_frames)
         mel_spec = self.mel_spectrogram(waveform.unsqueeze(0))
@@ -389,8 +427,8 @@ def train_model(args):
     print(f"  Val samples: {len(val_df)}")
     
     # Datasets & Dataloaders
-    train_dataset = BirdDataset(train_df, data_dir=data_dir, is_train=True, classes=all_classes)
-    val_dataset = BirdDataset(val_df, data_dir=data_dir, is_train=False, classes=all_classes)
+    train_dataset = BirdDataset(train_df, data_dir=data_dir, is_train=True, classes=all_classes, use_pink_noise=args.pink_noise)
+    val_dataset = BirdDataset(val_df, data_dir=data_dir, is_train=False, classes=all_classes, use_pink_noise=0)
     
     # Using small dataloader for local quick validation, but Kaggle will run full
     train_loader = DataLoader(train_dataset, batch_size=args.batch_size, shuffle=True, num_workers=4, pin_memory=True)
@@ -656,6 +694,7 @@ if __name__ == "__main__":
     parser.add_argument("--amp", type=int, default=1, help="Use Automatic Mixed Precision (1=True, 0=False)")
     parser.add_argument("--mixup", type=int, default=0, help="Use MixUp (1=True, 0=False)")
     parser.add_argument("--specaugment", type=int, default=0, help="Use SpecAugment (1=True, 0=False)")
+    parser.add_argument("--pink-noise", type=int, default=0, help="Use Pink Noise (1=True, 0=False)")
     
     args = parser.parse_args()
     
