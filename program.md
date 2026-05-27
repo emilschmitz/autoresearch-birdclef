@@ -62,3 +62,6 @@ Welcome, AI Research Agent. You are tasked with optimizing a machine learning mo
 | cosine_lr | 2026-05-26 | Add CosineAnnealingLR scheduler | 0.8810 | 0.8845 | Keep | Commit e08fdfc |
 | backbone_resnet34 | 2026-05-26 | Switch backbone to ResNet-34 | 0.8845 | 0.8911 | Keep | Commit fd29fea |
 | pcen_n_mels256 | 2026-05-26 | Increase N_MELS to 256 for better frequency resolution | 0.8911 | 0.8854 | Discard | Reverted |
+| baseline | 2026-05-26 | Baseline EfficientNet-B0 | 0.8911 | 0.8826 | Discard | Reverted |
+| amp_fast_io | 2026-05-26 | Optimized soundfile loading + AMP | 0.8911 | 0.9483 | Keep | Commit adb0f54 |
+| specaugment_mixup_v2 | 2026-05-26 | ResNet-34 + AMP + fast IO + SpecAugment + Mixup | 0.9483 | 0.9363 | Discard | Reverted |

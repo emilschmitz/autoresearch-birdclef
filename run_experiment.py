@@ -163,7 +163,17 @@ def main():
     # 2. Push to Kaggle Kernels
     prepare_kernel_metadata()
     print("Pushing kernel to Kaggle...")
-    run_cmd("kaggle kernels push --accelerator NvidiaTeslaT4")
+    stdout, _ = run_cmd("kaggle kernels push --accelerator NvidiaTeslaT4")
+    
+    # Parse version number, e.g. "Kernel version 5 successfully pushed."
+    match = re.search(r"Kernel version (\d+) successfully pushed", stdout)
+    if match:
+        version = match.group(1)
+        print(f"Pushed kernel version: {version}")
+        Path("latest_version.txt").write_text(version)
+    else:
+        print("Warning: Could not parse kernel version from push output.")
+        print(f"Push output was:\n{stdout}")
     
     # Wait for kernel to start and poll status
     kernel_id = "esedx12/birdclef-2026-autoresearch-v2"
