@@ -1,0 +1,19 @@
+{
+    "id": "esedx12/birdclef-2026-submission",
+    "title": "BirdCLEF 2026 Submission",
+    "code_file": "submission_inference.py",
+    "language": "python",
+    "kernel_type": "script",
+    "is_private": true,
+    "enable_gpu": false,
+    "enable_tpu": false,
+    "enable_internet": false,
+    "dataset_sources": [],
+    "competition_sources": [
+        "birdclef-2026"
+    ],
+    "kernel_sources": [
+        "esedx12/birdclef-2026-autoresearch-v2"
+    ],
+    "model_sources": []
+}
