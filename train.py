@@ -198,7 +198,7 @@ class BirdDataset(Dataset):
                 # Scale relative to signal std
                 signal_std = torch.std(waveform).item()
                 if signal_std > 1e-6:
-                    snr_db = np.random.uniform(15.0, 30.0)
+                    snr_db = np.random.uniform(30.0, 50.0)
                     scale = signal_std * (10.0 ** (-snr_db / 20.0))
                     waveform = waveform + noise * scale
 
