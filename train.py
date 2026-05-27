@@ -439,7 +439,7 @@ def train_model(args):
     model.to(device)
     
     criterion = AsymmetricLoss()
-    optimizer = optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-2)
+    optimizer = optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.wd)
     scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=1e-6)
     
     # Instantiate augmentations and scaler
@@ -695,6 +695,7 @@ if __name__ == "__main__":
     parser.add_argument("--mixup", type=int, default=0, help="Use MixUp (1=True, 0=False)")
     parser.add_argument("--specaugment", type=int, default=0, help="Use SpecAugment (1=True, 0=False)")
     parser.add_argument("--pink-noise", type=int, default=0, help="Use Pink Noise (1=True, 0=False)")
+    parser.add_argument("--wd", type=float, default=1e-2, help="Weight decay")
     
     args = parser.parse_args()
     
