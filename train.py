@@ -421,6 +421,33 @@ def train_model(args):
     
     train_df = pd.concat([train_multi, single_samples]).sample(frac=1, random_state=42).reset_index(drop=True)
     val_df = val_multi.sample(frac=1, random_state=42).reset_index(drop=True)
+
+    # Inject offline augmented data if available
+    kaggle_aug_csv = Path("/kaggle/input/birdclef-2026-aug-data/train_augmented.csv")
+    local_aug_csv = data_dir / "train_augmented.csv"
+    aug_csv_path = kaggle_aug_csv if kaggle_aug_csv.exists() else local_aug_csv
+
+    if aug_csv_path.exists():
+        print(f"Loading augmented data from {aug_csv_path}")
+        aug_df = pd.read_csv(aug_csv_path)
+        # Extract only the newly augmented rows
+        aug_only_df = aug_df[aug_df['filename'].str.contains("_aug")]
+        
+        # Prevent data leak: Remove augmented rows derived from validation files
+        val_filenames = set(val_df['filename'].unique())
+        
+        def is_val_leak(fname):
+            import re
+            orig_fname = re.sub(r'_aug\d+', '', fname)
+            return orig_fname in val_filenames
+            
+        aug_only_df = aug_only_df[~aug_only_df['filename'].apply(is_val_leak)]
+        
+        # Append to training set
+        train_df = pd.concat([train_df, aug_only_df]).sample(frac=1, random_state=42).reset_index(drop=True)
+        print(f"Added {len(aug_only_df)} non-leaking augmented samples to train set.")
+    else:
+        print("No offline augmented data found.")
     
     print(f"Dataset split loaded deterministically:")
     print(f"  Train samples: {len(train_df)}")
