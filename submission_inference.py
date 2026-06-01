@@ -90,27 +90,60 @@ def run_submission(args):
     checkpoint_path = Path(args.checkpoint)
     if not checkpoint_path.exists():
         # Fallback to Kaggle input dataset paths
-        kaggle_dataset_path = Path("/kaggle/input/birdclef-2026-autoresearch-v2/checkpoint.pth")
-        if kaggle_dataset_path.exists():
-            checkpoint_path = kaggle_dataset_path
-        else:
-            # Look for checkpoint in current directory
-            checkpoint_path = Path("checkpoint.pth")
+        candidates = [
+            Path("/kaggle/input/birdclef26-best-weights/checkpoint.pth"),
+            Path("/kaggle/input/birdclef-2026-autoresearch-v2/checkpoint.pth"),
+            Path("checkpoint.pth")
+        ]
+        # Dynamically search any other input paths for checkpoint.pth
+        import glob
+        matches = glob.glob("/kaggle/input/**/checkpoint.pth", recursive=True)
+        for m in matches:
+            candidates.append(Path(m))
+            
+        for path in candidates:
+            if path.exists():
+                checkpoint_path = path
+                break
 
     if checkpoint_path.exists():
         print(f"Loading weights from checkpoint: {checkpoint_path}")
-        checkpoint = torch.load(checkpoint_path, map_location=device)
+        checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=False)
         model.load_state_dict(checkpoint['model_state_dict'])
+        
+        # Check if we need to map old model outputs (206 classes) to submission columns (234 classes)
+        use_old_mapping = "birdclef26-best-weights" in str(checkpoint_path)
+        if use_old_mapping:
+            print("Using old class mapping from training classes.")
+            train_csv_path = data_dir / "train.csv"
+            if not train_csv_path.exists():
+                train_csv_path = Path("data/train.csv")
+            if train_csv_path.exists():
+                train_df = pd.read_csv(train_csv_path)
+                train_classes = sorted(train_df["primary_label"].unique())
+                train_class_to_idx = {c: i for i, c in enumerate(train_classes)}
+            else:
+                print("Warning: train.csv not found for mapping fallback!")
+                use_old_mapping = False
+        else:
+            use_old_mapping = False
     else:
         print(f"Error: Checkpoint file not found. Inference will use random weights.")
 
     model.eval()
 
-    test_audio_dir = data_dir / "test_audio"
-    is_submission_run = test_audio_dir.exists() and len(list(test_audio_dir.glob("*.ogg"))) > 0
+    test_soundscapes_dir = data_dir / "test_soundscapes"
+    if not test_soundscapes_dir.exists():
+        test_soundscapes_dir = data_dir / "test_audio"
+    
+    is_submission_run = test_soundscapes_dir.exists() and (
+        len(list(test_soundscapes_dir.glob("*.ogg"))) > 0 or
+        len(list(test_soundscapes_dir.glob("*.mp3"))) > 0 or
+        len(list(test_soundscapes_dir.glob("*.wav"))) > 0
+    )
 
     if not is_submission_run:
-        print("Test audio directory empty or not found (training/mock mode). Generating dummy submission.csv.")
+        print("Test soundscapes directory empty or not found (training/mock mode). Generating dummy submission.csv.")
         sample_sub.to_csv("submission.csv", index=False)
         print("Saved dummy submission.csv successfully!")
         return
@@ -138,21 +171,35 @@ def run_submission(args):
     ).to(device)
     amplitude_to_db = T.AmplitudeToDB().to(device)
 
+
+    train_csv_path = data_dir / "train.csv"
+    if not train_csv_path.exists():
+        train_csv_path = Path("data/train.csv")
+    train_df = pd.read_csv(train_csv_path)
+    train_classes = sorted(train_df["primary_label"].unique())
+    train_class_to_idx = {c: i for i, c in enumerate(train_classes)}
+
     results = []
     print("Processing test audio segments...")
+
     for file_id, segments in audio_segments.items():
-        audio_path = test_audio_dir / f"{file_id}.ogg"
+        audio_path = test_soundscapes_dir / f"{file_id}.ogg"
         if not audio_path.exists():
-            audio_path = test_audio_dir / f"{file_id}.mp3"
+            audio_path = test_soundscapes_dir / f"{file_id}.mp3"
             if not audio_path.exists():
-                audio_path = test_audio_dir / f"{file_id}.wav"
+                audio_path = test_soundscapes_dir / f"{file_id}.wav"
 
         if not audio_path.exists():
             for _, row_id in segments:
+
                 prob_row = {'row_id': row_id}
                 for c in classes:
-                    prob_row[c] = 1.0 / len(classes)
+                    if c in train_class_to_idx:
+                        prob_row[c] = float(probs[train_class_to_idx[c]])
+                    else:
+                        prob_row[c] = 0.0
                 results.append(prob_row)
+
             continue
 
         try:
@@ -194,18 +241,28 @@ def run_submission(args):
                     output = model(mel_spec_db.unsqueeze(0))
                     probs = torch.sigmoid(output).squeeze(0).numpy()
 
+
                 prob_row = {'row_id': row_id}
                 for c in classes:
-                    prob_row[c] = float(probs[class_to_idx[c]])
+                    if c in train_class_to_idx:
+                        prob_row[c] = float(probs[train_class_to_idx[c]])
+                    else:
+                        prob_row[c] = 0.0
                 results.append(prob_row)
+
 
         except Exception as e:
             print(f"Error processing test file {file_id}: {e}")
             for _, row_id in segments:
+
                 prob_row = {'row_id': row_id}
                 for c in classes:
-                    prob_row[c] = 1.0 / len(classes)
+                    if c in train_class_to_idx:
+                        prob_row[c] = float(probs[train_class_to_idx[c]])
+                    else:
+                        prob_row[c] = 0.0
                 results.append(prob_row)
+
 
     # Save final submission
     sub_df = pd.DataFrame(results)
@@ -215,7 +272,7 @@ def run_submission(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="BirdCLEF 2026 CPU Inference Submission Script")
-    parser.add_argument("--backbone", type=str, default="resnet34", help="Timm model backbone")
+    parser.add_argument("--backbone", type=str, default="efficientnet_b3", help="Timm model backbone")
     parser.add_argument("--checkpoint", type=str, default="checkpoint.pth", help="Path to checkpoint weights")
     args = parser.parse_args()
     

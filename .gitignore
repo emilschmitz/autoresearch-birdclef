@@ -10,7 +10,12 @@ __pycache__/
 # Local data and cache
 data/
 scratch/
-output/
+output*/
+weights_*/
+resnet34_output/
+tmp_*/
+temp_out/
+temp_sub/
 .cache/
 
 # Local metrics and state

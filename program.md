@@ -89,4 +89,6 @@ Welcome, AI Research Agent. You are tasked with optimizing a machine learning mo
 | resnet50_pink | 2026-05-27 | ResNet-50 + Softer Pink Noise Augmentation | 0.9495 | 0.9456 | Discard | Reverted |
 | mixup_specaug | 2026-05-28 | Added mixup and specaugment defaults=1 | 0.9495 | 0.9447 | Discard | Reverted |
 | train_aug_data | 2026-05-28 | Train with offline augmented data | 0.9495 | 0.9523 | Keep | Commit 2fa31d5 |
-| sed_real_noise_v1 | 2026-06-01 | Advanced SED with heavy 0-20 SNR real background noise | 0.9523 | 0.9523 | Keep | Wait for LB evaluation |
+| sed_real_noise_v1 | 2026-06-01 | Advanced SED with heavy 0-20 SNR real background noise | 0.9523 | 0.9444 | Keep | Wait for LB evaluation |
+| sed_convnext_nano | 2026-06-01 | Switch backbone to convnext_nano with real noise | 0.9444 | 0.5048 | Discard | ImageNet weights reset on 1-chan |
+| sed_resnet34_real_noise | 2026-06-01 | resnet34 with REAL background noise datasets | 0.9523 | 0.9404 | Discard | Reverted |
