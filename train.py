@@ -513,7 +513,7 @@ def train_cv_full(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="BirdCLEF 2026 Advanced SED Training")
-    parser.add_argument("--backbone", type=str, default="tf_efficientnet_b0_ns", help="Timm model backbone")
+    parser.add_argument("--backbone", type=str, default="convnext_nano", help="Timm model backbone")
     parser.add_argument("--epochs", type=int, default=20, help="Max number of training epochs per fold")
     parser.add_argument("--folds", type=int, default=5, help="Number of CV folds")
     parser.add_argument("--patience", type=int, default=4, help="Early stopping patience")
