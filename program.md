@@ -25,7 +25,7 @@ Welcome, AI Research Agent. You are tasked with optimizing a machine learning mo
 
 ### 4. Hill Climbing Loop & Time Budget
 - Each experiment is pushed to Kaggle Kernels to run on GPU.
-- To maintain a fast iteration cycle, training is limited to **10% of maximum time (max 20 minutes)**. `train.py` must contain a time-based early stopping check to stop training at the 20-minute mark and save the best weights/metrics.
+- To maintain a fast iteration cycle, training is limited to **10% of maximum time (max 20 minutes)**. `train.py` must contain a time-based early stopping check to stop training at the 20-minute mark and save the best weights/metrics. This 20-minute limit is a proxy; do not test configurations or architectures (e.g., down-scaled backbones) if you know that a full, multi-hour training run with that configuration is unlikely to perform better.
 - The training script must implement **robust checkpointing** (`checkpoint.pth`) so that partial runs are saved and can be evaluated.
 - Measure your progress using the official competition metric: **macro-averaged ROC-AUC** (skipping classes with no true positive labels).
 - **Asynchronous Waiting**: When you launch `python run_experiment.py`, do NOT run it synchronously or block your execution loop. Launch it as a background task. Since it will take around 20 minutes to complete on Kaggle, use your `schedule` tool to set a timer (e.g. 3-5 minutes) and stop calling tools to go idle. The system will automatically wake you up when the runner completes or sends output logs.
@@ -65,3 +65,28 @@ Welcome, AI Research Agent. You are tasked with optimizing a machine learning mo
 | baseline | 2026-05-26 | Baseline EfficientNet-B0 | 0.8911 | 0.8826 | Discard | Reverted |
 | amp_fast_io | 2026-05-26 | Optimized soundfile loading + AMP | 0.8911 | 0.9483 | Keep | Commit adb0f54 |
 | specaugment_mixup_v2 | 2026-05-26 | ResNet-34 + AMP + fast IO + SpecAugment + Mixup | 0.9483 | 0.9363 | Discard | Reverted |
+| effnet_b3 | 2026-05-26 | EfficientNet-B3 with AMP + fast IO | 0.9483 | 0.9482 | Discard | Reverted |
+| best_model | 2026-05-27 | Best Model (EfficientNet-B3) | 0.9483 | 0.9482 | Discard | Reverted |
+| faster_resnet34 | 2026-05-27 | resnet34 + torchaudio + batch size 64 + lr 5e-4 | 0.9483 | 0.9455 | Discard | Reverted |
+| effnet_b1_ns | 2026-05-27 | tf_efficientnet_b1_ns backbone | 0.9483 | 0.9467 | Discard | Reverted |
+| asym_loss | 2026-05-27 | Asymmetric Loss and resnet34 | 0.9483 | 0.9494 | Keep | Commit 67d5b6c |
+| asym_mixup | 2026-05-27 | Asymmetric Loss + Mixup | 0.9494 | 0.9449 | Discard | Reverted |
+| densenet121 | 2026-05-27 | DenseNet-121 backbone | 0.9494 | 0.9446 | Discard | Reverted |
+| onecycle_lr | 2026-05-27 | OneCycleLR Scheduler with ResNet-34 | 0.9494 | 0.9471 | Discard | Reverted |
+| n_mels_160 | 2026-05-27 | Increase N_MELS to 160 | 0.9494 | 0.9484 | Discard | Reverted |
+| wd_1e1 | 2026-05-27 | Weight decay 1e-1 | 0.9494 | 0.9477 | Discard | Reverted |
+| noise_specaug | 2026-05-27 | Gaussian Noise + enhanced SpecAugment | 0.9494 | 0.9458 | Discard | Reverted |
+| cyclic_pad | 2026-05-27 | Cyclic padding instead of zero padding | 0.9494 | 0.9495 | Keep | Commit 8cffa52 |
+| pink_noise_resnet34 | 2026-05-27 | ResNet-34 + Pink Noise Augmentation | 0.9495 | 0.9447 | Discard | Reverted |
+| pink_noise_specaug | 2026-05-27 | ResNet-34 + Pink Noise + SpecAugment | 0.9495 | 0.9451 | Discard | Reverted |
+| pink_noise_mixup | 2026-05-27 | ResNet-34 + Pink Noise + Mixup | 0.9495 | 0.9326 | Discard | Reverted |
+| pink_noise_resnet50 | 2026-05-27 | ResNet-50 + Pink Noise Augmentation | 0.9495 | 0.9374 | Discard | Reverted |
+| pink_noise_effnet_b3 | 2026-05-27 | EfficientNet-B3 + Pink Noise Augmentation | 0.9495 | 0.9456 | Discard | Reverted |
+| pink_noise_softer | 2026-05-27 | ResNet-34 + Softer Pink Noise (SNR 30-50 dB) | 0.9495 | 0.9380 | Discard | Reverted |
+| pink_noise_lr5e4 | 2026-05-27 | ResNet-34 + Softer Pink Noise + LR 5e-4 | 0.9495 | 0.9437 | Discard | Reverted |
+| pink_noise_wd1e3 | 2026-05-27 | ResNet-34 + Softer Pink Noise + WD 1e-3 | 0.9495 | 0.9446 | Discard | Reverted |
+| effnet_b2_pink | 2026-05-27 | EfficientNet-B2 + Softer Pink Noise Augmentation | 0.9495 | 0.9472 | Discard | Reverted |
+| resnet50_pink | 2026-05-27 | ResNet-50 + Softer Pink Noise Augmentation | 0.9495 | 0.9456 | Discard | Reverted |
+| mixup_specaug | 2026-05-28 | Added mixup and specaugment defaults=1 | 0.9495 | 0.9447 | Discard | Reverted |
+| train_aug_data | 2026-05-28 | Train with offline augmented data | 0.9495 | 0.9523 | Keep | Commit 2fa31d5 |
+| sed_real_noise_v1 | 2026-06-01 | Advanced SED with heavy 0-20 SNR real background noise | 0.9523 | 0.9523 | Keep | Wait for LB evaluation |
